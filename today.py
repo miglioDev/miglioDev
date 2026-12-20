@@ -1,354 +1,207 @@
 import datetime
-from dateutil import relativedelta
-import requests
-import os
-from lxml import etree
-import time
 import hashlib
+import json
+import os
+import xml.etree.ElementTree as ET
 
-HEADERS = {'authorization': 'token '+ os.environ['ACCESS_TOKEN']}
-USER_NAME = os.environ['USER_NAME']
-QUERY_COUNT = {'user_getter': 0, 'follower_getter': 0, 'graph_repos_stars': 0, 'recursive_loc': 0, 'graph_commits': 0, 'loc_query': 0}
+import requests
 
-BIRTHDATE = datetime.datetime(2006, 1, 1)
+API_URL = "https://api.github.com/graphql"
+LOGIN = os.environ["USER_NAME"]
+BIRTH = datetime.date(2006, 1, 1)
+CACHE_FILE = os.path.join("cache", "loc.json")
+SVG_FILES = ("dark_mode.svg", "light_mode.svg")
+SVG_NS = "http://www.w3.org/2000/svg"
 
-def daily_readme(birthday):
-    diff = relativedelta.relativedelta(datetime.datetime.today(), birthday)
-    return '{} {}'.format(diff.years, 'year' + format_plural(diff.years))
+PROFILE_QUERY = """
+query($login: String!) {
+  user(login: $login) {
+    id
+    followers { totalCount }
+    owned: repositories(ownerAffiliations: OWNER) { totalCount }
+    involved: repositories(ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) { totalCount }
+  }
+}
+"""
 
-def format_plural(unit):
-    return 's' if unit != 1 else ''
+STARS_QUERY = """
+query($login: String!, $after: String) {
+  user(login: $login) {
+    repositories(first: 100, after: $after, ownerAffiliations: OWNER) {
+      nodes { stargazerCount }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
 
-def simple_request(func_name, query, variables):
-    request = requests.post('https://api.github.com/graphql', json={'query': query, 'variables':variables}, headers=HEADERS)
-    if request.status_code == 200:
-        return request
-    raise Exception(func_name, ' has failed with a', request.status_code, request.text, QUERY_COUNT)
+REPOS_QUERY = """
+query($login: String!, $after: String) {
+  user(login: $login) {
+    repositories(first: 50, after: $after, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+      nodes {
+        nameWithOwner
+        defaultBranchRef { target { oid } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
 
-def graph_commits(start_date, end_date):
-    query_count('graph_commits')
-    query = '''
-    query($start_date: DateTime!, $end_date: DateTime!, $login: String!) {
-        user(login: $login) {
-            contributionsCollection(from: $start_date, to: $end_date) {
-                contributionCalendar {
-                    totalContributions
-                }
-            }
+HISTORY_QUERY = """
+query($owner: String!, $name: String!, $author: ID!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef {
+      target {
+        ... on Commit {
+          history(first: 100, after: $after, author: {id: $author}) {
+            nodes { additions deletions }
+            pageInfo { hasNextPage endCursor }
+          }
         }
-    }'''
-    variables = {'start_date': start_date,'end_date': end_date, 'login': USER_NAME}
-    request = simple_request(graph_commits.__name__, query, variables)
-    return int(request.json()['data']['user']['contributionsCollection']['contributionCalendar']['totalContributions'])
+      }
+    }
+  }
+}
+"""
 
-def graph_repos_stars(count_type, owner_affiliation, cursor=None, add_loc=0, del_loc=0):
-    query_count('graph_repos_stars')
-    query = '''
-    query ($owner_affiliation: [RepositoryAffiliation], $login: String!, $cursor: String) {
-        user(login: $login) {
-            repositories(first: 100, after: $cursor, ownerAffiliations: $owner_affiliation) {
-                totalCount
-                edges {
-                    node {
-                        ... on Repository {
-                            nameWithOwner
-                            stargazers {
-                                totalCount
-                            }
-                        }
-                    }
-                }
-                pageInfo {
-                    endCursor
-                    hasNextPage
-                }
-            }
-        }
-    }'''
-    variables = {'owner_affiliation': owner_affiliation, 'login': USER_NAME, 'cursor': cursor}
-    request = simple_request(graph_repos_stars.__name__, query, variables)
-    response_json = request.json()
-    if response_json.get('errors'):
-        print('GraphQL ha restituito errori parziali in graph_repos_stars:', response_json['errors'])
-    if request.status_code == 200:
-        if count_type == 'repos':
-            return response_json['data']['user']['repositories']['totalCount']
-        elif count_type == 'stars':
-            return stars_counter(response_json['data']['user']['repositories']['edges'])
+EMPTY_PAGE = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
 
-def recursive_loc(owner, repo_name, data, cache_comment, addition_total=0, deletion_total=0, my_commits=0, cursor=None):
-    query_count('recursive_loc')
-    query = '''
-    query ($repo_name: String!, $owner: String!, $cursor: String) {
-        repository(name: $repo_name, owner: $owner) {
-            defaultBranchRef {
-                target {
-                    ... on Commit {
-                        history(first: 100, after: $cursor) {
-                            totalCount
-                            edges {
-                                node {
-                                    ... on Commit {
-                                        committedDate
-                                    }
-                                    author {
-                                        user {
-                                            id
-                                        }
-                                    }
-                                    deletions
-                                    additions
-                                }
-                            }
-                            pageInfo {
-                                endCursor
-                                hasNextPage
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }'''
-    variables = {'repo_name': repo_name, 'owner': owner, 'cursor': cursor}
-    request = requests.post('https://api.github.com/graphql', json={'query': query, 'variables':variables}, headers=HEADERS)
-    if request.status_code == 200:
-        if request.json()['data']['repository']['defaultBranchRef'] != None:
-            return loc_counter_one_repo(owner, repo_name, data, cache_comment, request.json()['data']['repository']['defaultBranchRef']['target']['history'], addition_total, deletion_total, my_commits)
-        else: return 0
-    force_close_file(data, cache_comment)
-    if request.status_code == 403:
-        raise Exception('Too many requests in a short amount of time!\nYou\'ve hit the non-documented anti-abuse limit!')
-    raise Exception('recursive_loc() has failed with a', request.status_code, request.text, QUERY_COUNT)
 
-def loc_counter_one_repo(owner, repo_name, data, cache_comment, history, addition_total, deletion_total, my_commits):
-    for node in history['edges']:
-        if node['node']['author']['user'] == OWNER_ID:
-            my_commits += 1
-            addition_total += node['node']['additions']
-            deletion_total += node['node']['deletions']
+class GitHub:
+    def __init__(self, token):
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = f"bearer {token}"
+        self.calls = 0
 
-    if history['edges'] == [] or not history['pageInfo']['hasNextPage']:
-        return addition_total, deletion_total, my_commits
-    else: return recursive_loc(owner, repo_name, data, cache_comment, addition_total, deletion_total, my_commits, history['pageInfo']['endCursor'])
+    def query(self, text, **variables):
+        self.calls += 1
+        response = self.session.post(API_URL, json={"query": text, "variables": variables}, timeout=60)
+        if response.status_code != 200:
+            raise RuntimeError(f"GitHub API {response.status_code}: {response.text[:300]}")
+        body = response.json()
+        if body.get("errors"):
+            print("GitHub API warning:", body["errors"])
+        if not body.get("data"):
+            raise RuntimeError(f"GitHub API returned no data: {body.get('errors')}")
+        return body["data"]
 
-def loc_query(owner_affiliation, comment_size=0, force_cache=False, cursor=None, edges=[]):
-    query_count('loc_query')
-    query = '''
-    query ($owner_affiliation: [RepositoryAffiliation], $login: String!, $cursor: String) {
-        user(login: $login) {
-            repositories(first: 60, after: $cursor, ownerAffiliations: $owner_affiliation) {
-            edges {
-                node {
-                    ... on Repository {
-                        nameWithOwner
-                        defaultBranchRef {
-                            target {
-                                ... on Commit {
-                                    history {
-                                        totalCount
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                pageInfo {
-                    endCursor
-                    hasNextPage
-                }
-            }
-        }
-    }'''
-    variables = {'owner_affiliation': owner_affiliation, 'login': USER_NAME, 'cursor': cursor}
-    request = simple_request(loc_query.__name__, query, variables)
-    if request.json()['data']['user']['repositories']['pageInfo']['hasNextPage']:
-        edges += request.json()['data']['user']['repositories']['edges']
-        return loc_query(owner_affiliation, comment_size, force_cache, request.json()['data']['user']['repositories']['pageInfo']['endCursor'], edges)
-    else:
-        return cache_builder(edges + request.json()['data']['user']['repositories']['edges'], comment_size, force_cache)
+    def pages(self, text, pick, **variables):
+        cursor = None
+        while True:
+            page = pick(self.query(text, after=cursor, **variables)) or EMPTY_PAGE
+            yield from (node for node in page["nodes"] if node)
+            if not page["pageInfo"]["hasNextPage"]:
+                return
+            cursor = page["pageInfo"]["endCursor"]
 
-def cache_builder(edges, comment_size, force_cache, loc_add=0, loc_del=0):
-    cached = True
-    filename = 'cache/'+hashlib.sha256(USER_NAME.encode('utf-8')).hexdigest()+'.txt'
+
+def user_repos(data):
+    return data["user"]["repositories"]
+
+
+def commit_history(data):
+    repo = data.get("repository") or {}
+    branch = repo.get("defaultBranchRef") or {}
+    return (branch.get("target") or {}).get("history")
+
+
+def load_cache():
     try:
-        with open(filename, 'r') as f:
-            data = f.readlines()
-    except FileNotFoundError:
-        data = []
-        if comment_size > 0:
-            for _ in range(comment_size): data.append('This line is a comment block. Write whatever you want here.\n')
-        with open(filename, 'w') as f:
-            f.writelines(data)
+        with open(CACHE_FILE) as handle:
+            return json.load(handle)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
 
-    if len(data)-comment_size != len(edges) or force_cache:
-        cached = False
-        flush_cache(edges, filename, comment_size)
-        with open(filename, 'r') as f:
-            data = f.readlines()
 
-    cache_comment = data[:comment_size]
-    data = data[comment_size:]
-    for index in range(len(edges)):
-        repo_hash, commit_count, *__ = data[index].split()
-        if repo_hash == hashlib.sha256(edges[index]['node']['nameWithOwner'].encode('utf-8')).hexdigest():
-            try:
-                if int(commit_count) != edges[index]['node']['defaultBranchRef']['target']['history']['totalCount']:
+def save_cache(entries):
+    os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
+    with open(CACHE_FILE, "w") as handle:
+        json.dump(entries, handle, indent=1, sort_keys=True)
+        handle.write("\n")
 
-                    owner, repo_name = edges[index]['node']['nameWithOwner'].split('/')
-                    loc = recursive_loc(owner, repo_name, data, cache_comment)
-                    data[index] = repo_hash + ' ' + str(edges[index]['node']['defaultBranchRef']['target']['history']['totalCount']) + ' ' + str(loc[2]) + ' ' + str(loc[0]) + ' ' + str(loc[1]) + '\n'
-            except TypeError:
-                data[index] = repo_hash + ' 0 0 0 0\n'
-    with open(filename, 'w') as f:
-        f.writelines(cache_comment)
-        f.writelines(data)
-    for line in data:
-        loc = line.split()
-        loc_add += int(loc[3])
-        loc_del += int(loc[4])
-    return [loc_add, loc_del, loc_add - loc_del, cached]
 
-def flush_cache(edges, filename, comment_size):
-    with open(filename, 'r') as f:
-        data = []
-        if comment_size > 0:
-            data = f.readlines()[:comment_size]
-    with open(filename, 'w') as f:
-        f.writelines(data)
-        for node in edges:
-            if node['node'] is None:
+def scan_repo(gh, full_name, head, author_id):
+    owner, name = full_name.split("/", 1)
+    entry = {"head": head, "commits": 0, "added": 0, "deleted": 0}
+    for commit in gh.pages(HISTORY_QUERY, commit_history, owner=owner, name=name, author=author_id):
+        entry["commits"] += 1
+        entry["added"] += commit["additions"]
+        entry["deleted"] += commit["deletions"]
+    return entry
+
+
+def code_stats(gh, author_id):
+    previous = load_cache()
+    current = {}
+    rescanned = 0
+    try:
+        for repo in gh.pages(REPOS_QUERY, user_repos, login=LOGIN):
+            branch = repo.get("defaultBranchRef")
+            if not branch:
                 continue
-            f.write(hashlib.sha256(node['node']['nameWithOwner'].encode('utf-8')).hexdigest() + ' 0 0 0 0\n')
+            key = hashlib.sha256(repo["nameWithOwner"].encode()).hexdigest()
+            head = branch["target"]["oid"]
+            cached = previous.get(key)
+            if cached and cached.get("head") == head:
+                current[key] = cached
+            else:
+                current[key] = scan_repo(gh, repo["nameWithOwner"], head, author_id)
+                rescanned += 1
+    except Exception:
+        save_cache({**previous, **current})
+        raise
+    save_cache(current)
+    totals = {field: sum(entry[field] for entry in current.values()) for field in ("commits", "added", "deleted")}
+    totals["rescanned"] = rescanned
+    return totals
 
-def force_close_file(data, cache_comment):
-    filename = 'cache/'+hashlib.sha256(USER_NAME.encode('utf-8')).hexdigest()+'.txt'
-    with open(filename, 'w') as f:
-        f.writelines(cache_comment)
-        f.writelines(data)
-    print('There was an error while writing to the cache file. The file,', filename, 'has had the partial data saved and closed.')
 
-def stars_counter(data):
-    total_stars = 0
-    for node in data:
-        if node['node'] is None:
-            print('Attenzione: un repository non e\' accessibile con il token attuale, saltato nel conteggio stelle.')
-            continue
-        total_stars += node['node']['stargazers']['totalCount']
-    return total_stars
+def years_since(birth, today):
+    years = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+    return f"{years} year" + ("" if years == 1 else "s")
 
-def svg_overwrite(filename, age_data, commit_data, star_data, repo_data, contrib_data, follower_data, loc_data, last_sync):
-    tree = etree.parse(filename)
-    root = tree.getroot()
-    find_and_replace(root, 'last_sync', last_sync)
-    justify_format(root, 'age_data', age_data, 29)
-    justify_format(root, 'commit_data', commit_data, 22)
-    justify_format(root, 'star_data', star_data, 14)
-    justify_format(root, 'repo_data', repo_data, 6)
-    justify_format(root, 'contrib_data', contrib_data)
-    justify_format(root, 'follower_data', follower_data, 10)
-    justify_format(root, 'loc_data', loc_data[2], 9)
-    justify_format(root, 'loc_add', loc_data[0])
-    justify_format(root, 'loc_del', loc_data[1], 7)
-    tree.write(filename, encoding='utf-8', xml_declaration=True)
 
-def justify_format(root, element_id, new_text, length=0):
-    if isinstance(new_text, int):
-        new_text = f"{'{:,}'.format(new_text)}"
-    new_text = str(new_text)
-    find_and_replace(root, element_id, new_text)
-    just_len = max(0, length - len(new_text))
-    if just_len <= 2:
-        dot_map = {0: '', 1: ' ', 2: '. '}
-        dot_string = dot_map[just_len]
-    else:
-        dot_string = ' ' + ('.' * just_len) + ' '
-    find_and_replace(root, f"{element_id}_dots", dot_string)
+def write_svgs(values):
+    ET.register_namespace("", SVG_NS)
+    for path in SVG_FILES:
+        tree = ET.parse(path)
+        for node in tree.iter():
+            key = node.get("id")
+            if key in values:
+                node.text = values[key]
+        tree.write(path, encoding="utf-8", xml_declaration=True)
 
-def find_and_replace(root, element_id, new_text):
-    element = root.find(f".//*[@id='{element_id}']")
-    if element is not None:
-        element.text = new_text
 
-def commit_counter(comment_size):
-    total_commits = 0
-    filename = 'cache/'+hashlib.sha256(USER_NAME.encode('utf-8')).hexdigest()+'.txt'
-    with open(filename, 'r') as f:
-        data = f.readlines()
-    cache_comment = data[:comment_size]
-    data = data[comment_size:]
-    for line in data:
-        total_commits += int(line.split()[2])
-    return total_commits
+def main():
+    gh = GitHub(os.environ["ACCESS_TOKEN"])
+    today = datetime.date.today()
 
-def user_getter(username):
-    query_count('user_getter')
-    query = '''
-    query($login: String!){
-        user(login: $login) {
-            id
-            createdAt
-        }
-    }'''
-    variables = {'login': username}
-    request = simple_request(user_getter.__name__, query, variables)
-    return {'id': request.json()['data']['user']['id']}, request.json()['data']['user']['createdAt']
+    profile = gh.query(PROFILE_QUERY, login=LOGIN)["user"]
+    stars = sum(repo["stargazerCount"] for repo in gh.pages(STARS_QUERY, user_repos, login=LOGIN))
+    code = code_stats(gh, profile["id"])
 
-def follower_getter(username):
-    query_count('follower_getter')
-    query = '''
-    query($login: String!){
-        user(login: $login) {
-            followers {
-                totalCount
-            }
-        }
-    }'''
-    request = simple_request(follower_getter.__name__, query, {'login': username})
-    return int(request.json()['data']['user']['followers']['totalCount'])
+    values = {
+        "uptime": years_since(BIRTH, today),
+        "repos": f"{profile['owned']['totalCount']:,}",
+        "contributed": f"{profile['involved']['totalCount']:,}",
+        "stars": f"{stars:,}",
+        "followers": f"{profile['followers']['totalCount']:,}",
+        "commits": f"{code['commits']:,}",
+        "loc": f"{code['added'] - code['deleted']:,}",
+        "added": f"{code['added']:,}",
+        "deleted": f"{code['deleted']:,}",
+        "sync": today.isoformat(),
+    }
+    write_svgs(values)
 
-def query_count(funct_id):
-    global QUERY_COUNT
-    QUERY_COUNT[funct_id] += 1
+    width = max(map(len, [*values, "repos rescanned"]))
+    for key, value in values.items():
+        print(f"{key:<{width}}  {value}")
+    print(f"{'repos rescanned':<{width}}  {code['rescanned']}")
+    print(f"{'api calls':<{width}}  {gh.calls}")
 
-def perf_counter(funct, *args):
-    start = time.perf_counter()
-    funct_return = funct(*args)
-    return funct_return, time.perf_counter() - start
 
-def formatter(query_type, difference, funct_return=False, whitespace=0):
-    print('{:<23}'.format('   ' + query_type + ':'), sep='', end='')
-    print('{:>12}'.format('%.4f' % difference + ' s ')) if difference > 1 else print('{:>12}'.format('%.4f' % (difference * 1000) + ' ms'))
-    if whitespace:
-        return f"{'{:,}'.format(funct_return): <{whitespace}}"
-    return funct_return
-
-if __name__ == '__main__':
-    print('Calculation times:')
-
-    user_data, user_time = perf_counter(user_getter, USER_NAME)
-    OWNER_ID, acc_date = user_data
-    formatter('account data', user_time)
-    age_data, age_time = perf_counter(daily_readme, BIRTHDATE)
-    formatter('age calculation', age_time)
-    total_loc, loc_time = perf_counter(loc_query, ['OWNER', 'COLLABORATOR', 'ORGANIZATION_MEMBER'], 7)
-    formatter('LOC (cached)', loc_time) if total_loc[-1] else formatter('LOC (no cache)', loc_time)
-    commit_data, commit_time = perf_counter(commit_counter, 7)
-    star_data, star_time = perf_counter(graph_repos_stars, 'stars', ['OWNER'])
-    repo_data, repo_time = perf_counter(graph_repos_stars, 'repos', ['OWNER'])
-    contrib_data, contrib_time = perf_counter(graph_repos_stars, 'repos', ['OWNER', 'COLLABORATOR', 'ORGANIZATION_MEMBER'])
-    follower_data, follower_time = perf_counter(follower_getter, USER_NAME)
-
-    for index in range(len(total_loc)-1): total_loc[index] = '{:,}'.format(total_loc[index])
-
-    last_sync = datetime.datetime.today().strftime('%Y-%m-%d')
-    svg_overwrite('dark_mode.svg', age_data, commit_data, star_data, repo_data, contrib_data, follower_data, total_loc[:-1], last_sync)
-    svg_overwrite('light_mode.svg', age_data, commit_data, star_data, repo_data, contrib_data, follower_data, total_loc[:-1], last_sync)
-
-    print('\033[F\033[F\033[F\033[F\033[F\033[F\033[F\033[F',
-        '{:<21}'.format('Total function time:'), '{:>11}'.format('%.4f' % (user_time + age_time + loc_time + commit_time + star_time + repo_time + contrib_time)),
-        ' s \033[E\033[E\033[E\033[E\033[E\033[E\033[E\033[E', sep='')
-
-    print('Total GitHub GraphQL API calls:', '{:>3}'.format(sum(QUERY_COUNT.values())))
-    for funct_name, count in QUERY_COUNT.items(): print('{:<28}'.format('   ' + funct_name + ':'), '{:>6}'.format(count))
+if __name__ == "__main__":
+    main()
