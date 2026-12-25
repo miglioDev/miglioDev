@@ -17,7 +17,7 @@ text, tspan { white-space: pre; font-family: 'JBM', monospace; }
 <text x="480.0" y="23" font-size="13px" text-anchor="middle" class="d">miglioDev@fedora: ~</text>
 <circle cx="894" cy="18" r="6" fill="#2a2436" /><circle cx="914" cy="18" r="6" fill="#2a2436" /><circle cx="934" cy="18" r="6" fill="#ef4444" />
 <text x="32" y="64" font-size="14px"><tspan class="k b">miglioDev@github</tspan><tspan class="t">:</tspan><tspan class="m">~</tspan><tspan class="t">$ fastfetch</tspan></text>
-<text x="928" y="64" font-size="12px" text-anchor="end" class="d">last sync: <tspan id="sync">2026-12-24</tspan></text>
+<text x="928" y="64" font-size="12px" text-anchor="end" class="d">last sync: <tspan id="sync">2026-12-25</tspan></text>
 <text class="art" font-size="10px">
 <tspan x="32" y="91.6">
 <tspan fill="#545484">**</tspan><tspan fill="#485484">*</tspan><tspan fill="#545484">***</tspan><tspan fill="#485484">*</tspan><tspan fill="#545484">*</tspan><tspan fill="#485484">*</tspan><tspan fill="#545484">*****#######</tspan><tspan fill="#545490">###</tspan><tspan fill="#545484">#</tspan><tspan fill="#545490">###############</tspan><tspan fill="#546090">%</tspan><tspan fill="#606090">%%%%%%%</tspan><tspan fill="#546090">%%#</tspan><tspan fill="#545490">##</tspan><tspan fill="#546090">#</tspan><tspan fill="#545490">#################</tspan><tspan fill="#545484">#</tspan>
