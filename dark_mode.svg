@@ -17,7 +17,7 @@ text, tspan { white-space: pre; font-family: 'JBM', monospace; }
 <text x="480.0" y="23" font-size="13px" text-anchor="middle" class="d">miglioDev@fedora: ~</text>
 <circle cx="894" cy="18" r="6" fill="#2a2436" /><circle cx="914" cy="18" r="6" fill="#2a2436" /><circle cx="934" cy="18" r="6" fill="#ef4444" />
 <text x="32" y="64" font-size="14px"><tspan class="k b">miglioDev@github</tspan><tspan class="t">:</tspan><tspan class="m">~</tspan><tspan class="t">$ fastfetch</tspan></text>
-<text x="928" y="64" font-size="12px" text-anchor="end" class="d">last sync: <tspan id="sync">2026-12-31</tspan></text>
+<text x="928" y="64" font-size="12px" text-anchor="end" class="d">last sync: <tspan id="sync">2027-01-01</tspan></text>
 <text class="art" font-size="10px">
 <tspan x="32" y="91.6">
 <tspan fill="#545484">**</tspan><tspan fill="#485484">*</tspan><tspan fill="#545484">***</tspan><tspan fill="#485484">*</tspan><tspan fill="#545484">*</tspan><tspan fill="#485484">*</tspan><tspan fill="#545484">*****#######</tspan><tspan fill="#545490">###</tspan><tspan fill="#545484">#</tspan><tspan fill="#545490">###############</tspan><tspan fill="#546090">%</tspan><tspan fill="#606090">%%%%%%%</tspan><tspan fill="#546090">%%#</tspan><tspan fill="#545490">##</tspan><tspan fill="#546090">#</tspan><tspan fill="#545490">#################</tspan><tspan fill="#545484">#</tspan>
@@ -131,7 +131,7 @@ text, tspan { white-space: pre; font-family: 'JBM', monospace; }
 <text x="496" y="104" font-size="15px" class="in" style="animation-delay:0.15s"><tspan class="k b">miglioDev</tspan><tspan class="t">@</tspan><tspan class="k b">github</tspan></text>
 <text x="496" y="124" font-size="15px" class="in" style="animation-delay:0.18s"><tspan class="d">────────────────</tspan></text>
 <text x="496" y="144" font-size="15px" class="in" style="animation-delay:0.22s"><tspan class="k">OS</tspan><tspan class="d"> ............. </tspan><tspan class="v">Linux · Ubuntu &amp; Fedora</tspan></text>
-<text x="496" y="164" font-size="15px" class="in" style="animation-delay:0.26s"><tspan class="k">Uptime</tspan><tspan class="d"> ......... </tspan><tspan class="v" id="uptime">20 years</tspan></text>
+<text x="496" y="164" font-size="15px" class="in" style="animation-delay:0.26s"><tspan class="k">Uptime</tspan><tspan class="d"> ......... </tspan><tspan class="v" id="uptime">21 years</tspan></text>
 <text x="496" y="184" font-size="15px" class="in" style="animation-delay:0.29s"><tspan class="k">Study</tspan><tspan class="d"> .......... </tspan><tspan class="v">Computer Science</tspan></text>
 <text x="496" y="204" font-size="15px" class="in" style="animation-delay:0.33s"><tspan class="k">IDE</tspan><tspan class="d"> ............ </tspan><tspan class="v">VS Code, Gedit</tspan></text>
 <text x="496" y="224" font-size="15px" class="in" style="animation-delay:0.36s"><tspan class="k">Languages</tspan><tspan class="d"> ...... </tspan><tspan class="v">C, Java, Python</tspan></text>
